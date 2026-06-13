@@ -1,0 +1,15 @@
+{
+  "name": "sentinel-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "license": "AGPL-3.0",
+  "type": "module",
+  "workspaces": [
+    "packages/sentinel"
+  ],
+  "scripts": {
+    "build": "npm run build -w packages/sentinel",
+    "test": "npm test -w packages/sentinel",
+    "test:watch": "npm run test:watch -w packages/sentinel"
+  }
+}
