@@ -9,6 +9,9 @@
 import type { TakeoverReason } from './signal.js'
 import type { FallbackType } from './fallback.js'
 import { getFallbackMessages } from './fallback.js'
+import { createLogger } from './logger.js'
+
+const logger = createLogger('LLMTakeover')
 
 // ═══════════════════════════════════════════════════════════════
 // 类型定义
@@ -271,6 +274,8 @@ export function getTakeoverMessageManager(
 ): TakeoverMessageManager {
   if (!defaultManager) {
     defaultManager = new TakeoverMessageManager(generator)
+  } else if (generator) {
+    logger.warn('getTakeoverMessageManager(): config ignored — singleton already initialized. Use resetTakeoverMessageManager() to reconfigure.')
   }
   return defaultManager
 }

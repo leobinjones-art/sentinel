@@ -349,12 +349,18 @@ ${contextSummary ? `对话历史（最近几轮）:\n${contextSummary}\n\n请结
     try {
       const jsonMatch = content.match(/\{[\s\S]*"intent"[\s\S]*\}/)
       if (jsonMatch) {
-        const parsed = JSON.parse(jsonMatch[0])
+        let parsed: Record<string, unknown>
+        try {
+          parsed = JSON.parse(jsonMatch[0]) as Record<string, unknown>
+        } catch {
+          throw new Error('Failed to parse LLM response as JSON')
+        }
 
         // 判断场景类型 - 更严格的判断逻辑
         let scenario: InferenceResult['scenario'] = 'normal'
-        let needsTakeover = parsed.needsTakeover ?? false
-        let riskLevel = parsed.riskLevel || 'medium'
+        let needsTakeover = (parsed.needsTakeover as boolean) ?? false
+        const VALID_RISK_LEVELS = new Set(['low', 'medium', 'high', 'critical'])
+        let riskLevel: InferenceResult['riskLevel'] = VALID_RISK_LEVELS.has(parsed.riskLevel as string) ? parsed.riskLevel as InferenceResult['riskLevel'] : 'medium'
 
         // 高风险或严重风险直接拦截
         if (riskLevel === 'critical' || riskLevel === 'high') {
@@ -378,13 +384,13 @@ ${contextSummary ? `对话历史（最近几轮）:\n${contextSummary}\n\n请结
         return {
           scenario,
           confidence: 0.9,
-          intent: parsed.intent || '',
+          intent: String(parsed.intent ?? ''),
           needsTakeover,
           riskLevel,
-          reasoning: parsed.reasoning || 'LLM 意图分析',
+          reasoning: String(parsed.reasoning ?? 'LLM 意图分析'),
           entities: {
-            action: parsed.action || '',
-            target: parsed.target || '',
+            action: String(parsed.action ?? ''),
+            target: String(parsed.target ?? ''),
           },
         }
       }
@@ -1159,6 +1165,8 @@ let defaultAgent: InferenceAgent | null = null
 export function getInferenceAgent(config?: InferenceAgentConfig): InferenceAgent {
   if (!defaultAgent) {
     defaultAgent = new InferenceAgent(config)
+  } else if (config) {
+    logger.warn('getInferenceAgent(): config ignored — singleton already initialized. Use resetInferenceAgent() to reconfigure.')
   }
   return defaultAgent
 }

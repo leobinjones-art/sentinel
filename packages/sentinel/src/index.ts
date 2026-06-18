@@ -413,7 +413,7 @@ import { ContextScanner, ContextSource } from './context-scanner.js'
 import { detectPII, redactPII, PIIEntity, RedactOptions, PIIType } from './pii-scanner.js'
 import { AuditLogger, AuditEvent, AuditEventType, AuditFilter, AuditStats } from './audit-logger.js'
 import { RedisStateStore, createRedisClient } from './redis-store.js'
-import { RedisSignalBus } from './redis-signal.js'
+import { RedisSignalBus, RedisTakeoverManager } from './redis-signal.js'
 import { createLogger } from './logger.js'
 import { getLegalKnowledgeBase, type Jurisdiction } from './legal-knowledge.js'
 import { LocalIntentAnalyzer, LocalIntentResult } from './local-intent-analyzer.js'
@@ -503,6 +503,8 @@ export class Sentinel {
   private stateStore: StateStore
   private signalBus: SignalBus
   private takeoverManager: TakeoverManager
+  private redisSignalBus?: RedisSignalBus
+  private redisTakeoverManager?: RedisTakeoverManager
   private timeoutMonitor: SessionTimeoutMonitor
   private selfHeartbeat: SentinelSelfHeartbeat
   // 第二层：推理代理
@@ -1359,9 +1361,8 @@ export class Sentinel {
    * 异步输出扫描 — 先放行，异步检测问题后触发召回回调
    */
   scanOutputAsync(response: string, sessionId: string, recallCallback: RecallCallback): string {
-    this.outputScanner.scanAsync(response, sessionId)
-    // 自定义召回回调包装
-    return response
+    this.outputScanner.setRecallCallback(recallCallback)
+    return this.outputScanner.scanAsync(response, sessionId)
   }
 
   /**
@@ -1710,15 +1711,38 @@ export class Sentinel {
     const redis = await createRedisClient({ host: config.host, port: config.port, password: config.password })
 
     // 替换 SignalBus 为 Redis 版本
-    const redisBus = new RedisSignalBus(redis, { channelPrefix: config.channelPrefix ?? 'sentinel:signal:' })
-    // RedisSignalBus 不兼容内存 SignalBus 接口，保留引用用于 TakeoverManager
-    // 实际信号通过 Redis Pub/Sub 传递
-    this.takeoverManager = new TakeoverManager(this.signalBus)
+    this.redisSignalBus = new RedisSignalBus(redis, { channelPrefix: config.channelPrefix ?? 'sentinel:signal:' })
 
-    logger.info('Distributed signal mode enabled')
+    // 替换 TakeoverManager 为 Redis 版本
+    const redisTakeoverManager = new RedisTakeoverManager(this.redisSignalBus)
+    redisTakeoverManager.setOnTakeover((signal) => {
+      return this.handleTakeoverSignal(signal)
+    })
+    await redisTakeoverManager.startListening()
+    this.redisTakeoverManager = redisTakeoverManager
+
+    // StateStore 保留内存模式（同步接口，Redis 需异步改造）
+    logger.info('Distributed signal mode enabled (StateStore remains in-memory)')
   }
 
   // ─── 内部方法 ───────────────────────────────────────────────
+
+  /**
+   * 处理分布式接管信号（来自 Redis TakeoverManager）
+   */
+  private handleTakeoverSignal(signal: { sessionId: string; reason: string; action: string }): string {
+    logger.info('Received takeover signal via Redis', { sessionId: signal.sessionId, reason: signal.reason })
+
+    const sessions = this.stateStore.getByAgent('')
+    for (const session of sessions) {
+      if (session.sessionId === signal.sessionId) {
+        this.triggerTakeover(signal.sessionId, signal.reason as TakeoverReason)
+        break
+      }
+    }
+
+    return `Takeover processed for session ${signal.sessionId}`
+  }
 
   /**
    * 处理 Agent 失联

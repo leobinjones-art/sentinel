@@ -107,6 +107,7 @@ export class HeartbeatMonitor {
   private checkAgents(): void {
     const now = Date.now()
     const threshold = this.config.interval * this.config.missedThreshold
+    const deadTTL = threshold * 3 // Remove agents dead for 3x the threshold
 
     for (const [agentId, status] of this.agents) {
       const elapsed = now - status.lastHeartbeat
@@ -121,6 +122,10 @@ export class HeartbeatMonitor {
           if (this.onAgentDead) {
             this.onAgentDead(agentId)
           }
+        }
+        // Auto-remove long-dead agents
+        if (elapsed > deadTTL) {
+          this.agents.delete(agentId)
         }
       } else if (elapsed > this.config.interval) {
         // 超过一个周期，增加计数

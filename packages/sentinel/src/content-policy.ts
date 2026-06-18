@@ -200,6 +200,10 @@ export class ContentPolicyEngine {
    * 添加自定义策略规则
    */
   addRule(rule: ContentPolicyRule): void {
+    if (this.customRules.size >= 100) {
+      logger.warn('Custom policy rule limit reached (100)', { ruleId: rule.id })
+      return
+    }
     this.customRules.set(rule.id, rule)
     logger.info('Custom policy rule added', { ruleId: rule.id, name: rule.name })
   }
@@ -266,6 +270,8 @@ export class ContentPolicyEngine {
     if (typeof pattern === 'string') {
       return text.toLowerCase().includes(pattern.toLowerCase()) ? pattern : null
     }
+    // Reset lastIndex for /g regex to prevent stale state
+    pattern.lastIndex = 0
     const match = pattern.exec(text)
     return match ? match[0] : null
   }

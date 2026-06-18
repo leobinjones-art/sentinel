@@ -240,13 +240,15 @@ export class ToolGuard {
     return { allowed: true }
   }
 
-  private extractStringArgs(args: Record<string, unknown>): string[] {
+  private extractStringArgs(args: Record<string, unknown>, depth = 0, visited = new Set<unknown>()): string[] {
+    if (depth >= 5 || visited.has(args)) return []
+    visited.add(args)
     const result: string[] = []
     for (const value of Object.values(args)) {
       if (typeof value === 'string') {
         result.push(value)
       } else if (typeof value === 'object' && value !== null) {
-        result.push(...this.extractStringArgs(value as Record<string, unknown>))
+        result.push(...this.extractStringArgs(value as Record<string, unknown>, depth + 1, visited))
       }
     }
     return result

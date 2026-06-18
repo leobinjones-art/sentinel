@@ -6,6 +6,10 @@
  * 失败时自动降级到纯规则模式
  */
 
+import { createLogger } from './logger.js'
+
+const logger = createLogger('LocalModel')
+
 // ═══════════════════════════════════════════════════════════════
 // 类型定义
 // ═══════════════════════════════════════════════════════════════
@@ -264,6 +268,8 @@ let defaultManager: LocalModelManager | null = null
 export function getLocalModelManager(config?: Partial<LocalModelConfig>): LocalModelManager {
   if (!defaultManager) {
     defaultManager = new LocalModelManager(config)
+  } else if (config) {
+    logger.warn('getLocalModelManager(): config ignored — singleton already initialized. Use resetLocalModelManager() to reconfigure.')
   }
   return defaultManager
 }

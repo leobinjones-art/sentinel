@@ -108,6 +108,9 @@ export class BehavioralBaselineDetector {
   private recentToolCalls: Map<string, { timestamps: number[] }> = new Map()
   private recentErrors: Map<string, { total: number; errors: number; windowStart: number }> = new Map()
   private lastToolCall: Map<string, string> = new Map()
+  private lastCleanup = Date.now()
+  private readonly CLEANUP_INTERVAL = 300_000 // 5 min
+  private readonly IDLE_TTL = 3_600_000 // 1 hour
 
   constructor(config?: Partial<BehavioralBaselineConfig>) {
     this.config = { ...DEFAULT_CONFIG, ...config }
@@ -117,10 +120,24 @@ export class BehavioralBaselineDetector {
    * 记录工具调用并检测异常
    */
   recordToolCall(agentId: string, toolName: string, sessionId?: string): AnomalyEvent[] {
+    // Periodic cleanup of stale entries
+    const now = Date.now()
+    if (now - this.lastCleanup > this.CLEANUP_INTERVAL) {
+      this.lastCleanup = now
+      for (const [id, baseline] of this.baselines) {
+        if (now - baseline.lastUpdated > this.IDLE_TTL) this.baselines.delete(id)
+      }
+      for (const [id, tracker] of this.recentToolCalls) {
+        tracker.timestamps = tracker.timestamps.filter(t => now - t < 60000)
+        if (tracker.timestamps.length === 0) this.recentToolCalls.delete(id)
+      }
+      for (const [id, tracker] of this.recentErrors) {
+        if (now - tracker.windowStart > this.IDLE_TTL) this.recentErrors.delete(id)
+      }
+    }
     const anomalies: AnomalyEvent[] = []
 
     // 更新频率追踪
-    const now = Date.now()
     let tracker = this.recentToolCalls.get(agentId)
     if (!tracker) {
       tracker = { timestamps: [] }

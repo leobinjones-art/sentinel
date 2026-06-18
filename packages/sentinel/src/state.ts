@@ -30,10 +30,30 @@ export interface SessionState {
 export class StateStore {
   private states: Map<string, SessionState> = new Map()
   private ttl: number // 状态过期时间（毫秒）
+  private cleanupTimer: ReturnType<typeof setInterval> | null = null
 
   constructor(ttlMs: number = 30 * 60 * 1000) {
     // 默认 30 分钟
     this.ttl = ttlMs
+  }
+
+  /**
+   * 启动自动清理（定期移除过期状态）
+   */
+  startAutoCleanup(intervalMs: number = 60_000): void {
+    if (this.cleanupTimer) return
+    this.cleanupTimer = setInterval(() => this.cleanup(), intervalMs)
+    if (this.cleanupTimer.unref) this.cleanupTimer.unref()
+  }
+
+  /**
+   * 停止自动清理
+   */
+  stopAutoCleanup(): void {
+    if (this.cleanupTimer) {
+      clearInterval(this.cleanupTimer)
+      this.cleanupTimer = null
+    }
   }
 
   /**

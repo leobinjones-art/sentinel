@@ -4,6 +4,10 @@
  * 当 LLM 调用失败时使用的预置回复
  */
 
+import { createLogger } from './logger.js'
+
+const logger = createLogger('FallbackMessages')
+
 // ═══════════════════════════════════════════════════════════════
 // 话术类型
 // ═══════════════════════════════════════════════════════════════
@@ -130,6 +134,8 @@ export function getFallbackMessages(
 ): FallbackMessages {
   if (!defaultFallbacks) {
     defaultFallbacks = new FallbackMessages(customMessages)
+  } else if (customMessages) {
+    logger.warn('getFallbackMessages(): config ignored — singleton already initialized. Use resetFallbackMessages() to reconfigure.')
   }
   return defaultFallbacks
 }

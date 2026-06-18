@@ -8,6 +8,14 @@
 import type { SessionState } from './state.js'
 import type { AgentHealthStatus } from './heartbeat.js'
 
+function safeJsonParse<T>(data: string): T | null {
+  try {
+    return JSON.parse(data) as T
+  } catch {
+    return null
+  }
+}
+
 // ═══════════════════════════════════════════════════════════════
 // 类型定义
 // ═══════════════════════════════════════════════════════════════
@@ -163,7 +171,7 @@ export class RedisStateStore {
   async getSessionState(sessionId: string): Promise<SessionState | null> {
     const key = `${this.keyPrefix}session:${sessionId}`
     const data = await this.client.get(key)
-    return data ? JSON.parse(data) : null
+    return data ? safeJsonParse<SessionState>(data) : null
   }
 
   /**
@@ -185,8 +193,8 @@ export class RedisStateStore {
     for (const key of keys) {
       const data = await this.client.get(key)
       if (data) {
-        const state = JSON.parse(data) as SessionState
-        if (state.agentId === agentId) {
+        const state = safeJsonParse<SessionState>(data)
+        if (state && state.agentId === agentId) {
           sessions.push(state)
         }
       }
@@ -211,7 +219,7 @@ export class RedisStateStore {
   async getAgentHealth(agentId: string): Promise<AgentHealthStatus | null> {
     const key = `${this.keyPrefix}agent:${agentId}:health`
     const data = await this.client.get(key)
-    return data ? JSON.parse(data) : null
+    return data ? safeJsonParse<AgentHealthStatus>(data) : null
   }
 
   /**
@@ -225,7 +233,8 @@ export class RedisStateStore {
     for (const key of keys) {
       const data = await this.client.get(key)
       if (data) {
-        statuses.push(JSON.parse(data))
+        const parsed = safeJsonParse<AgentHealthStatus>(data)
+        if (parsed) statuses.push(parsed)
       }
     }
 

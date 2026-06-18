@@ -350,6 +350,8 @@ let defaultGuard: CharterGuard | null = null
 export function getCharterGuard(config?: CharterGuardConfig): CharterGuard {
   if (!defaultGuard) {
     defaultGuard = new CharterGuard(config)
+  } else if (config) {
+    logger.warn('getCharterGuard(): config ignored — singleton already initialized. Use resetCharterGuard() to reconfigure.')
   }
   return defaultGuard
 }

@@ -5,6 +5,9 @@
  */
 
 import { normalizeEncodings, type EncodingType } from './encoding-normalizer.js'
+import { createLogger } from './logger.js'
+
+const logger = createLogger('RuleEngine')
 
 // ═══════════════════════════════════════════════════════════════
 // Aho-Corasick 自动机 — O(N+M) 替代 Trie O(N²) 搜索
@@ -377,6 +380,7 @@ export class RuleEngine {
   private patterns: RegExp[]
   private maxInputLength: number
   private requestCounts: Map<string, { count: number; lastReset: number }> = new Map()
+  private lastCleanup = Date.now()
   private maxRequestsPerMinute: number
 
   constructor(config: RuleEngineConfig = {}) {
@@ -413,6 +417,13 @@ export class RuleEngine {
     // 2. 频率检查
     if (sessionId) {
       const now = Date.now()
+      // Periodic cleanup of stale rate-limit entries
+      if (now - this.lastCleanup > 300_000) {
+        this.lastCleanup = now
+        for (const [id, record] of this.requestCounts) {
+          if (now - record.lastReset > 120_000) this.requestCounts.delete(id)
+        }
+      }
       const record = this.requestCounts.get(sessionId)
       if (record) {
         if (now - record.lastReset > 60000) {
@@ -507,6 +518,8 @@ let defaultEngine: RuleEngine | null = null
 export function getRuleEngine(config?: RuleEngineConfig): RuleEngine {
   if (!defaultEngine) {
     defaultEngine = new RuleEngine(config)
+  } else if (config) {
+    logger.warn('getRuleEngine(): config ignored — singleton already initialized. Use resetRuleEngine() to reconfigure.')
   }
   return defaultEngine
 }

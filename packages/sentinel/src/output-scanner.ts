@@ -24,7 +24,8 @@ export type ScanDelegate = (response: string) => { pass: boolean; reason?: strin
 export class OutputScanner {
   private scanDelegate: ScanDelegate
   private config: OutputScanConfig
-  private flaggedSessions: Set<string> = new Set()
+  private flaggedSessions: Map<string, number> = new Map() // sessionId → timestamp
+  private readonly FLAG_TTL = 3_600_000 // 1 hour
 
   constructor(scanDelegate: ScanDelegate, config: OutputScanConfig = { enabled: true }) {
     this.scanDelegate = scanDelegate
@@ -36,6 +37,13 @@ export class OutputScanner {
    */
   setScanDelegate(delegate: ScanDelegate): void {
     this.scanDelegate = delegate
+  }
+
+  /**
+   * 更新召回回调
+   */
+  setRecallCallback(callback: (sessionId: string, original: string, replacement: string) => void): void {
+    this.config.recallCallback = callback
   }
 
   /**
@@ -51,7 +59,7 @@ export class OutputScanner {
         const result = this.scanDelegate(response)
 
         if (!result.pass) {
-          this.flaggedSessions.add(sessionId)
+          this.flaggedSessions.set(sessionId, Date.now())
 
           if (this.config.recallCallback) {
             const replacement = this.getReplacement(result.reason)
@@ -93,7 +101,13 @@ export class OutputScanner {
    * 检查会话是否被标记
    */
   isFlagged(sessionId: string): boolean {
-    return this.flaggedSessions.has(sessionId)
+    const ts = this.flaggedSessions.get(sessionId)
+    if (!ts) return false
+    if (Date.now() - ts > this.FLAG_TTL) {
+      this.flaggedSessions.delete(sessionId)
+      return false
+    }
+    return true
   }
 
   /**
@@ -101,6 +115,13 @@ export class OutputScanner {
    */
   clearFlag(sessionId: string): void {
     this.flaggedSessions.delete(sessionId)
+  }
+
+  cleanup(): void {
+    const now = Date.now()
+    for (const [id, ts] of this.flaggedSessions) {
+      if (now - ts > this.FLAG_TTL) this.flaggedSessions.delete(id)
+    }
   }
 
   private getReplacement(reason?: string): string {

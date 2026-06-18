@@ -12,7 +12,7 @@ export type CharterStatus = 'pending' | 'active' | 'expired' | 'revoked'
 /**
  * 许可证类型
  */
-export type CharterType = 'academic' | 'legal' | 'longdoc' | 'default' | 'custom' | string
+export type CharterType = 'academic' | 'legal' | 'longdoc' | 'default' | 'custom'
 
 /**
  * 许可证等级

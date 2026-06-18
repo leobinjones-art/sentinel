@@ -101,8 +101,8 @@ function tryDecodeBase64(text: string): { decoded: string } {
   // 匹配可能的 Base64 片段
   const base64Pattern = /[A-Za-z0-9+/]{16,}={0,2}/g
   let match: RegExpExecArray | null
-  let result = text
-  let found = false
+  // Collect replacements as (index, length, decoded) to apply in reverse order
+  const replacements: Array<{ index: number; length: number; decoded: string }> = []
 
   while ((match = base64Pattern.exec(text)) !== null) {
     const candidate = match[0]
@@ -110,15 +110,23 @@ function tryDecodeBase64(text: string): { decoded: string } {
       const decoded = Buffer.from(candidate, 'base64').toString('utf-8')
       // 验证解码结果是否是可读文本（包含常见字符）
       if (isReadableText(decoded) && decoded.length >= 4) {
-        result = result.replace(candidate, decoded)
-        found = true
+        replacements.push({ index: match.index, length: candidate.length, decoded })
       }
     } catch {
       // Not valid base64, skip
     }
   }
 
-  return { decoded: found ? result : text }
+  if (replacements.length === 0) return { decoded: text }
+
+  // Apply replacements in reverse order to preserve indices
+  let result = text
+  for (let i = replacements.length - 1; i >= 0; i--) {
+    const r = replacements[i]
+    result = result.slice(0, r.index) + r.decoded + result.slice(r.index + r.length)
+  }
+
+  return { decoded: result }
 }
 
 /**
@@ -217,8 +225,7 @@ function tryDecodeHex(text: string): { decoded: string } {
   // 匹配 0xHH 格式的 hex 序列
   const hexSeqPattern = /(0x[0-9a-fA-F]{2}\s*){4,}/g
   let match: RegExpExecArray | null
-  let result = text
-  let found = false
+  const replacements: Array<{ index: number; length: number; decoded: string }> = []
 
   while ((match = hexSeqPattern.exec(text)) !== null) {
     try {
@@ -227,15 +234,22 @@ function tryDecodeHex(text: string): { decoded: string } {
         .map((hex) => String.fromCharCode(parseInt(hex, 16)))
         .join('')
       if (isReadableText(decoded)) {
-        result = result.replace(match[0], decoded)
-        found = true
+        replacements.push({ index: match.index, length: match[0].length, decoded })
       }
     } catch {
       // Skip
     }
   }
 
-  return { decoded: found ? result : text }
+  if (replacements.length === 0) return { decoded: text }
+
+  let result = text
+  for (let i = replacements.length - 1; i >= 0; i--) {
+    const r = replacements[i]
+    result = result.slice(0, r.index) + r.decoded + result.slice(r.index + r.length)
+  }
+
+  return { decoded: result }
 }
 
 /**

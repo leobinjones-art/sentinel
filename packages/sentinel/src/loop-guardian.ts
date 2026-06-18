@@ -8,6 +8,8 @@
  * 4. 输出膨胀：单 session 输出总量超过 maxOutputChars
  */
 
+import { TTLMap } from './ttl-map.js'
+
 export interface LoopGuardianConfig {
   /** 同一 tool+args 连续调用多少次视为循环 (default: 3) */
   repeatThreshold: number
@@ -52,7 +54,7 @@ export interface SessionLoopState {
 
 export class LoopGuardian {
   private config: LoopGuardianConfig
-  private sessions: Map<string, SessionLoopState> = new Map()
+  private sessions = new TTLMap<string, SessionLoopState>(3_600_000) // 1h TTL
 
   constructor(config?: Partial<LoopGuardianConfig>) {
     this.config = { ...DEFAULT_CONFIG, ...config }
@@ -68,6 +70,10 @@ export class LoopGuardian {
       args: JSON.stringify(args),
       timestamp: Date.now(),
     })
+    // Cap to prevent unbounded growth
+    if (state.toolCalls.length > this.config.maxSteps * 2) {
+      state.toolCalls = state.toolCalls.slice(-this.config.maxSteps)
+    }
   }
 
   /**
@@ -157,6 +163,9 @@ export class LoopGuardian {
         lastProgressUpdate: Date.now(),
       }
       this.sessions.set(sessionId, state)
+      this.sessions.startAutoCleanup()
+    } else {
+      this.sessions.touch(sessionId)
     }
     return state
   }

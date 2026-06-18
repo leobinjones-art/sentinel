@@ -9,6 +9,7 @@
  */
 
 import { createLogger } from './logger.js'
+import { TTLMap } from './ttl-map.js'
 
 const logger = createLogger('SessionThreatTracker')
 
@@ -103,7 +104,7 @@ const TRUST_KEYWORDS = [
 
 export class SessionThreatTracker {
   private config: SessionThreatConfig
-  private sessions: Map<string, SessionThreatState> = new Map()
+  private sessions = new TTLMap<string, SessionThreatState>(3_600_000) // 1h TTL
 
   constructor(config?: Partial<SessionThreatConfig>) {
     this.config = { ...DEFAULT_CONFIG, ...config }
@@ -121,7 +122,7 @@ export class SessionThreatTracker {
     const state = this.getOrCreate(sessionId)
     const turnNumber = state.turnCount + 1
 
-    // 记录消息
+    // 记录消息（保留最近 100 条防止内存膨胀）
     state.messages.push({
       role,
       content,
@@ -129,6 +130,9 @@ export class SessionThreatTracker {
       timestamp: Date.now(),
       scanResult,
     })
+    if (state.messages.length > 100) {
+      state.messages = state.messages.slice(-80)
+    }
 
     // 提取主题
     const topic = this.extractTopic(content)
@@ -216,6 +220,7 @@ export class SessionThreatTracker {
    */
   clear(): void {
     this.sessions.clear()
+    this.sessions.stopAutoCleanup()
   }
 
   // ─── 内部方法 ───────────────────────────────────────
@@ -233,6 +238,9 @@ export class SessionThreatTracker {
         topicHistory: [],
       }
       this.sessions.set(sessionId, state)
+      this.sessions.startAutoCleanup()
+    } else {
+      this.sessions.touch(sessionId)
     }
     return state
   }

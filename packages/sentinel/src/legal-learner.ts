@@ -6,6 +6,7 @@
 
 import type { ILLMProvider } from './types/index.js'
 import { createLogger } from './logger.js'
+import { createHash } from 'node:crypto'
 import { writeFile, readFile, mkdir } from 'fs/promises'
 import { join } from 'path'
 import { existsSync } from 'fs'
@@ -147,15 +148,22 @@ export class LegalLearner {
    */
   async learnFromFile(filePath: string): Promise<number> {
     const content = await readFile(filePath, 'utf-8')
-    const items = JSON.parse(content)
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(content)
+    } catch {
+      throw new Error(`Invalid JSON in file: ${filePath}`)
+    }
 
-    if (Array.isArray(items)) {
+    if (Array.isArray(parsed)) {
+      const items = parsed as Array<{ law: string; article: string; content: string }>
       return this.learnBatch(items)
     }
 
     // 单条文档
-    if (items.law && items.article && items.content) {
-      const result = await this.learn(items.law, items.article, items.content)
+    const doc = parsed as Record<string, unknown>
+    if (doc.law && doc.article && doc.content) {
+      const result = await this.learn(String(doc.law), String(doc.article), String(doc.content))
       return result.success ? 1 : 0
     }
 
@@ -227,9 +235,13 @@ export class LegalLearner {
       for (const file of files) {
         if (file.endsWith('.json')) {
           const content = await readFile(join(this.storagePath, file), 'utf-8')
-          const doc = JSON.parse(content) as LegalDocument
-          this.documents.set(doc.id, doc)
-          count++
+          try {
+            const doc = JSON.parse(content) as LegalDocument
+            if (doc.id) this.documents.set(doc.id, doc)
+            count++
+          } catch {
+            // Skip malformed files
+          }
         }
       }
 
@@ -286,7 +298,11 @@ export class LegalLearner {
     // 解析 JSON
     const jsonMatch = text.match(/\{[\s\S]*\}/)
     if (jsonMatch) {
-      return JSON.parse(jsonMatch[0])
+      try {
+        return JSON.parse(jsonMatch[0])
+      } catch {
+        throw new Error('Failed to parse LLM response as JSON')
+      }
     }
 
     throw new Error('Failed to parse LLM response')
@@ -316,7 +332,9 @@ export class LegalLearner {
   }
 
   private generateId(law: string, article: string): string {
-    return `${law}-${article}`.replace(/\s+/g, '_')
+    const raw = `${law}::${article}`
+    const hash = createHash('sha256').update(raw).digest('hex').slice(0, 12)
+    return `${law.replace(/\s+/g, '_')}-${article}-${hash}`
   }
 
   private async saveDocument(doc: LegalDocument): Promise<void> {
@@ -342,6 +360,8 @@ let defaultLearner: LegalLearner | null = null
 export function getLegalLearner(config?: LegalLearnerConfig): LegalLearner {
   if (!defaultLearner) {
     defaultLearner = new LegalLearner(config)
+  } else if (config) {
+    logger.warn('getLegalLearner(): config ignored — singleton already initialized. Use resetLegalLearner() to reconfigure.')
   }
   return defaultLearner
 }

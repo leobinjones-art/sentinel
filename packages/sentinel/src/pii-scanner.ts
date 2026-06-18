@@ -32,13 +32,18 @@ const ALL_PII_TYPES: PIIType[] = ['cn_id_card', 'cn_phone', 'email', 'credit_car
 // 正则模式
 // ═══════════════════════════════════════════════════════════════
 
-const PATTERNS: Record<PIIType, RegExp> = {
-  cn_id_card: /\b\d{6}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx]\b/g,
-  cn_phone: /\b1[3-9]\d{9}\b/g,
-  email: /\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b/g,
-  credit_card: /\b(?:\d{4}[\s-]?){3}\d{4}\b/g,
-  cn_name: /(?:[\u4e00-\u9fff]{1}[·\u00b7]?){1,3}(?=[，。！？\s,.\n]|$)/g,
-  cn_address: /(?:[\u4e00-\u9fff]+(?:省|市|区|县|镇|乡|村|路|街|道|号|室|楼|栋|单元))+(?:\d*)/g,
+// Store pattern source strings to create fresh RegExp on each call (avoids /g lastIndex bug)
+const PATTERN_SOURCES: Record<PIIType, string> = {
+  cn_id_card: '\\b\\d{6}(?:19|20)\\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\\d|3[01])\\d{3}[\\dXx]\\b',
+  cn_phone: '\\b1[3-9]\\d{9}\\b',
+  email: '\\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}\\b',
+  credit_card: '\\b(?:\\d{4}[\\s-]?){3}\\d{4}\\b',
+  cn_name: '(?:[\\u4e00-\\u9fff]{1}[·\\u00b7]?){1,3}(?=[，。！？\\s,.\\n]|$)',
+  cn_address: '(?:[\\u4e00-\\u9fff]+(?:省|市|区|县|镇|乡|村|路|街|道|号|室|楼|栋|单元))+(?:\\d*)',
+}
+
+function getPiiPattern(type: PIIType): RegExp {
+  return new RegExp(PATTERN_SOURCES[type], 'g')
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -60,10 +65,8 @@ export function detectPII(text: string, types?: PIIType[]): PIIEntity[] {
   const entities: PIIEntity[] = []
 
   for (const type of targetTypes) {
-    const pattern = PATTERNS[type]
-    if (!pattern) continue
+    const pattern = getPiiPattern(type)
 
-    pattern.lastIndex = 0
     let match: RegExpExecArray | null
 
     while ((match = pattern.exec(text)) !== null) {

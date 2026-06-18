@@ -45,7 +45,7 @@ export interface ComplianceConfig {
 }
 
 const DEFAULT_CONFIG: ComplianceConfig = {
-  frameworks: ['gdpr', 'eu_ai_act', 'cn_personal_info'],
+  frameworks: ['gdpr', 'eu_ai_act', 'cn_personal_info', 'cn_deep_synthesis'],
   reportingPeriod: 86400000, // 24 hours
 }
 

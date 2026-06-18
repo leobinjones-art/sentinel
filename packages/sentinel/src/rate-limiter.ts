@@ -76,6 +76,8 @@ export class EnhancedRateLimiter {
   private buckets: Map<string, TokenBucket> = new Map()
   private dedupStore: Map<string, DedupEntry[]> = new Map()
   private requestTimestamps: Map<string, number[]> = new Map()
+  private lastCleanup = Date.now()
+  private readonly CLEANUP_INTERVAL = 300_000 // 5 min
 
   constructor(config?: Partial<RateLimiterConfig>) {
     this.config = { ...DEFAULT_CONFIG, ...config }
@@ -85,6 +87,23 @@ export class EnhancedRateLimiter {
    * 检查速率限制
    */
   check(key: string, content?: string): RateLimitResult {
+    // Periodic cleanup of stale entries
+    const now = Date.now()
+    if (now - this.lastCleanup > this.CLEANUP_INTERVAL) {
+      this.lastCleanup = now
+      // Remove empty dedup entries
+      for (const [k, entries] of this.dedupStore) {
+        const filtered = entries.filter(e => now - e.timestamp < this.config.dedupWindow)
+        if (filtered.length === 0) this.dedupStore.delete(k)
+        else this.dedupStore.set(k, filtered)
+      }
+      // Remove empty timestamp entries
+      for (const [k, timestamps] of this.requestTimestamps) {
+        const filtered = timestamps.filter(t => now - t < this.config.burstWindow)
+        if (filtered.length === 0) this.requestTimestamps.delete(k)
+        else this.requestTimestamps.set(k, filtered)
+      }
+    }
     // 1. 语义去重检查
     if (content) {
       const dedupResult = this.checkDedup(key, content)
@@ -192,7 +211,12 @@ export class EnhancedRateLimiter {
     }
 
     entries.push({ hash: contentHash, timestamp: now })
-    this.dedupStore.set(key, entries)
+    // Remove empty keys after filtering
+    if (entries.length === 0) {
+      this.dedupStore.delete(key)
+    } else {
+      this.dedupStore.set(key, entries)
+    }
     return { isDuplicate: false, remaining: entries.length }
   }
 

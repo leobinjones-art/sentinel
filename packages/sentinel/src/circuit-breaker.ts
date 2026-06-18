@@ -54,7 +54,11 @@ export class CircuitBreaker {
     lastStateChangeTime: number
     totalRejections: number
     halfOpenRequests: number
+    lastActivity: number
   }> = new Map()
+  private lastCleanup = Date.now()
+  private readonly CLEANUP_INTERVAL = 300_000 // 5 min
+  private readonly IDLE_TTL = 3_600_000 // 1 hour
 
   constructor(config?: Partial<CircuitBreakerConfig>) {
     this.config = { ...DEFAULT_CONFIG, ...config }
@@ -64,6 +68,7 @@ export class CircuitBreaker {
    * 检查是否允许请求通过
    */
   allow(circuitName: string): { allowed: boolean; state: CircuitState } {
+    this.maybeCleanup()
     const circuit = this.getOrCreate(circuitName)
     const now = Date.now()
 
@@ -204,9 +209,21 @@ export class CircuitBreaker {
         lastStateChangeTime: now,
         totalRejections: 0,
         halfOpenRequests: 0,
+        lastActivity: now,
       }
       this.circuits.set(circuitName, circuit)
+    } else {
+      circuit.lastActivity = Date.now()
     }
     return circuit
+  }
+
+  private maybeCleanup(): void {
+    const now = Date.now()
+    if (now - this.lastCleanup < this.CLEANUP_INTERVAL) return
+    this.lastCleanup = now
+    for (const [name, circuit] of this.circuits) {
+      if (now - circuit.lastActivity > this.IDLE_TTL) this.circuits.delete(name)
+    }
   }
 }

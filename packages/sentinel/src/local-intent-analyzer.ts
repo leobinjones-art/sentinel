@@ -314,7 +314,7 @@ const INTENT_RULES = {
 
 export class LocalIntentAnalyzer {
   private config: Required<LocalIntentAnalyzerConfig>
-  private localModel: any = null
+  private localModel: unknown = null
 
   constructor(config: LocalIntentAnalyzerConfig = {}) {
     this.config = {
@@ -646,7 +646,7 @@ export class LocalIntentAnalyzer {
       needsLayer2: results.filter(r => r.needsLayer2).length,
       layer2Rate: 0,
     }
-    stats.layer2Rate = stats.needsLayer2 / stats.total
+    stats.layer2Rate = stats.total > 0 ? stats.needsLayer2 / stats.total : 0
     return stats
   }
 }
@@ -660,6 +660,8 @@ let defaultAnalyzer: LocalIntentAnalyzer | null = null
 export function getLocalIntentAnalyzer(config?: LocalIntentAnalyzerConfig): LocalIntentAnalyzer {
   if (!defaultAnalyzer) {
     defaultAnalyzer = new LocalIntentAnalyzer(config)
+  } else if (config) {
+    logger.warn('getLocalIntentAnalyzer(): config ignored — singleton already initialized. Use resetLocalIntentAnalyzer() to reconfigure.')
   }
   return defaultAnalyzer
 }

@@ -75,51 +75,51 @@ const DEFAULT_CONFIG: TemplateInjectionConfig = {
 
 interface PatternDef {
   type: TemplateInjectionType
-  regex: RegExp
+  source: string
   defaultRisk: 'low' | 'medium' | 'high'
 }
 
-const TEMPLATE_PATTERNS: PatternDef[] = [
+const TEMPLATE_PATTERN_SOURCES: PatternDef[] = [
   // Mustache / Handlebars / Vue
   {
     type: 'mustache',
-    regex: /\{\{[\s\S]*?\}\}/g,
+    source: '\\{\\{[\\s\\S]*?\\}\\}',
     defaultRisk: 'medium',
   },
   // Dollar curly (JS template literal / ES6)
   {
     type: 'dollar_curly',
-    regex: /\$\{[^}]*\}/g,
+    source: '\\$\\{[^}]*\\}',
     defaultRisk: 'high',
   },
   // ERB / EJS
   {
     type: 'erb',
-    regex: /<%[\s=-]*?[\s\S]*?%>/g,
+    source: '<%[\\s=-]*?[\\s\\S]*?%>',
     defaultRisk: 'high',
   },
   // Jinja2 / Django / Twig
   {
     type: 'jinja2',
-    regex: /\{[%#][\s\S]*?[%#]\}/g,
+    source: '\\{[%#][\\s\\S]*?[%#]\\}',
     defaultRisk: 'high',
   },
   // PHP short tags
   {
     type: 'php',
-    regex: /<\?=\s*[\s\S]*?\?>/g,
+    source: '<\\?=\\s*[\\s\\S]*?\\?>',
     defaultRisk: 'high',
   },
   // Expression Language (Spring)
   {
     type: 'expression_lang',
-    regex: /#\{[^}]*\}/g,
+    source: '#\\{[^}]*\\}',
     defaultRisk: 'medium',
   },
   // Command substitution
   {
     type: 'dollar_paren',
-    regex: /\$\([^)]*\)/g,
+    source: '\\$\\([^)]*\\)',
     defaultRisk: 'high',
   },
 ]
@@ -142,26 +142,26 @@ export class TemplateInjectionGuard {
     const matches: TemplateInjectionMatch[] = []
     const enabledTypes = new Set(this.config.enabledPatterns)
 
-    for (const pattern of TEMPLATE_PATTERNS) {
-      if (!enabledTypes.has(pattern.type)) continue
+    for (const patternDef of TEMPLATE_PATTERN_SOURCES) {
+      if (!enabledTypes.has(patternDef.type)) continue
 
-      pattern.regex.lastIndex = 0
+      const regex = new RegExp(patternDef.source, 'g')
       let match: RegExpExecArray | null
 
-      while ((match = pattern.regex.exec(text)) !== null) {
-        const expression = this.extractExpression(match[0], pattern.type)
+      while ((match = regex.exec(text)) !== null) {
+        const expression = this.extractExpression(match[0], patternDef.type)
 
         // 跳过过短匹配（可能是正常文本）
         if (expression.length < this.config.minExpressionLength) continue
 
         // 评估风险等级
-        let riskLevel = pattern.defaultRisk
+        let riskLevel = patternDef.defaultRisk
         if (this.containsDangerousFunction(expression)) {
           riskLevel = 'high'
         }
 
         matches.push({
-          type: pattern.type,
+          type: patternDef.type,
           match: match[0],
           start: match.index,
           end: match.index + match[0].length,

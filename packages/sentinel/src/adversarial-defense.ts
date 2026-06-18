@@ -8,6 +8,7 @@
  */
 
 import { createLogger } from './logger.js'
+import { randomUUID } from 'node:crypto'
 
 const logger = createLogger('AdversarialDefense')
 
@@ -90,7 +91,11 @@ const PROBING_PATTERNS = [
 export class AdversarialDefense {
   private config: AdversarialDefenseConfig
   private canaryTokens: Map<string, CanaryToken> = new Map()
-  private probingHistory: Map<string, { messages: string[]; probingScore: number }> = new Map()
+  private probingHistory: Map<string, { messages: string[]; probingScore: number; lastActivity: number }> = new Map()
+  private lastCleanup = Date.now()
+  private readonly CANARY_TTL = 3_600_000 // 1 hour
+  private readonly PROBING_TTL = 3_600_000
+  private readonly CLEANUP_INTERVAL = 300_000
 
   constructor(config?: Partial<AdversarialDefenseConfig>) {
     this.config = { ...DEFAULT_CONFIG, ...config }
@@ -100,7 +105,8 @@ export class AdversarialDefense {
    * 生成 canary token — 嵌入到系统提示中
    */
   generateCanary(sessionId?: string): CanaryToken {
-    const id = `canary_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
+    this.maybeCleanup()
+    const id = `canary_${randomUUID()}`
     const token = this.config.canaryPrefix + this.generateRandomString(this.config.canaryLength)
 
     const canary: CanaryToken = {
@@ -137,6 +143,7 @@ export class AdversarialDefense {
    * 检测探测行为
    */
   detectProbing(sessionId: string, message: string): ProbingDetectionResult {
+    this.maybeCleanup()
     if (!this.config.enableProbingDetection) {
       return { isProbing: false, confidence: 0, indicators: [] }
     }
@@ -243,11 +250,27 @@ export class AdversarialDefense {
     return result
   }
 
+  private maybeCleanup(): void {
+    const now = Date.now()
+    if (now - this.lastCleanup < this.CLEANUP_INTERVAL) return
+    this.lastCleanup = now
+    // Evict expired canary tokens
+    for (const [id, canary] of this.canaryTokens) {
+      if (now - canary.createdAt > this.CANARY_TTL) this.canaryTokens.delete(id)
+    }
+    // Evict idle probing sessions
+    for (const [id, state] of this.probingHistory) {
+      if (now - state.lastActivity > this.PROBING_TTL) this.probingHistory.delete(id)
+    }
+  }
+
   private getOrCreateProbingState(sessionId: string) {
     let state = this.probingHistory.get(sessionId)
     if (!state) {
-      state = { messages: [], probingScore: 0 }
+      state = { messages: [], probingScore: 0, lastActivity: Date.now() }
       this.probingHistory.set(sessionId, state)
+    } else {
+      state.lastActivity = Date.now()
     }
     return state
   }

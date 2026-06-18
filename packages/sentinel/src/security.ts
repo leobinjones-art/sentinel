@@ -10,6 +10,7 @@
  */
 
 import { createLogger } from './logger.js'
+import { createHmac, randomBytes, timingSafeEqual as cryptoTimingSafeEqual } from 'node:crypto'
 
 const logger = createLogger('SentinelSecurity')
 
@@ -41,14 +42,17 @@ export class SentinelAuth {
   sign(payload: string, timestamp: number): string {
     if (!this.secret) return ''
     const data = `${payload}:${timestamp}`
-    return this.hmacSha256(data, this.secret)
+    return createHmac('sha256', this.secret).update(data).digest('hex')
   }
 
   /**
    * 验证签名
    */
   verify(payload: string, timestamp: number, signature: string): boolean {
-    if (!this.secret) return true // 无密钥时不验证
+    if (!this.secret) {
+      logger.warn('No shared secret configured — authentication is disabled')
+      return true
+    }
     if (!signature) return false
 
     // 时间窗口检查：5秒内有效
@@ -58,8 +62,14 @@ export class SentinelAuth {
       return false
     }
 
-    const expected = this.hmacSha256(`${payload}:${timestamp}`, this.secret)
-    return this.timingSafeEqual(expected, signature)
+    const expected = createHmac('sha256', this.secret).update(`${payload}:${timestamp}`).digest('hex')
+    const expectedBuf = Buffer.from(expected, 'hex')
+    const sigBuf = Buffer.from(signature, 'hex')
+
+    // 长度不匹配直接拒绝
+    if (sigBuf.length !== expectedBuf.length) return false
+
+    return cryptoTimingSafeEqual(sigBuf, expectedBuf)
   }
 
   /**
@@ -68,28 +78,6 @@ export class SentinelAuth {
   isAgentAllowed(agentId: string): boolean {
     if (!this.allowedIds) return true
     return this.allowedIds.has(agentId)
-  }
-
-  private hmacSha256(data: string, key: string): string {
-    // 简单 HMAC 实现用于签名验证
-    // 生产环境应使用 crypto.createHmac
-    let h = 0x6a09e667
-    for (let i = 0; i < key.length; i++) {
-      h = ((h << 5) - h + key.charCodeAt(i)) | 0
-    }
-    for (let i = 0; i < data.length; i++) {
-      h = ((h << 5) - h + data.charCodeAt(i)) | 0
-    }
-    return (h >>> 0).toString(16).padStart(8, '0')
-  }
-
-  private timingSafeEqual(a: string, b: string): boolean {
-    if (a.length !== b.length) return false
-    let result = 0
-    for (let i = 0; i < a.length; i++) {
-      result |= a.charCodeAt(i) ^ b.charCodeAt(i)
-    }
-    return result === 0
   }
 }
 
@@ -299,6 +287,8 @@ export class PIIGuard {
     const record = this.detectionCounts.get(sessionId)
 
     if (!record || now - record.lastReset > 60000) {
+      // Clean stale entries periodically
+      if (!record) this.evictStaleEntries(now)
       this.detectionCounts.set(sessionId, { count: 1, lastReset: now })
       return { allowed: true, remaining: this.config.maxDetectionsPerMinute - 1 }
     }
@@ -329,5 +319,11 @@ export class PIIGuard {
    */
   clear(): void {
     this.detectionCounts.clear()
+  }
+
+  private evictStaleEntries(now: number): void {
+    for (const [id, record] of this.detectionCounts) {
+      if (now - record.lastReset > 120_000) this.detectionCounts.delete(id)
+    }
   }
 }

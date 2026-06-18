@@ -377,6 +377,8 @@ let defaultGenerator: LegalGuidanceGenerator | null = null
 export function getLegalGuidanceGenerator(config?: LegalGuidanceConfig): LegalGuidanceGenerator {
   if (!defaultGenerator) {
     defaultGenerator = new LegalGuidanceGenerator(config)
+  } else if (config) {
+    logger.warn('getLegalGuidanceGenerator(): config ignored — singleton already initialized. Use resetLegalGuidanceGenerator() to reconfigure.')
   }
   return defaultGenerator
 }

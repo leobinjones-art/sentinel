@@ -186,7 +186,10 @@ export class LegalKnowledgeBase {
 
         if (!jurStat.isDirectory()) continue
 
-        const jurisdiction = jurDir.toUpperCase() as Jurisdiction
+        const jurUpper = jurDir.toUpperCase()
+        const VALID_JURISDICTIONS = new Set<string>(['CN', 'US', 'EU', 'JP'])
+        if (!VALID_JURISDICTIONS.has(jurUpper)) continue
+        const jurisdiction = jurUpper as Jurisdiction
         const provisions: LegalProvision[] = []
 
         const files = await readdir(jurPath)
@@ -199,10 +202,19 @@ export class LegalKnowledgeBase {
               const parsed = JSON.parse(content)
               const items = Array.isArray(parsed) ? parsed : [parsed]
               for (const item of items) {
+                if (!item || typeof item !== 'object') continue
+                if (typeof item.law !== 'string' || typeof item.article !== 'string') {
+                  logger.warn(`Skipping invalid provision in ${filePath}: missing law/article`)
+                  continue
+                }
                 provisions.push({
                   ...item,
                   jurisdiction,
-                  id: item.id || `${jurisdiction}-${item.law}-${item.article}`,
+                  id: typeof item.id === 'string' ? item.id : `${jurisdiction}-${item.law}-${item.article}`,
+                  law: item.law,
+                  article: item.article,
+                  content: typeof item.content === 'string' ? item.content : '',
+                  tags: Array.isArray(item.tags) ? item.tags : [],
                 })
               }
             } else if (file.endsWith('.txt')) {
@@ -916,6 +928,8 @@ let defaultKnowledgeBase: LegalKnowledgeBase | null = null
 export function getLegalKnowledgeBase(dataPath?: string): LegalKnowledgeBase {
   if (!defaultKnowledgeBase) {
     defaultKnowledgeBase = new LegalKnowledgeBase(dataPath)
+  } else if (dataPath !== undefined) {
+    logger.warn('getLegalKnowledgeBase(): config ignored — singleton already initialized. Use resetLegalKnowledgeBase() to reconfigure.')
   }
   return defaultKnowledgeBase
 }
