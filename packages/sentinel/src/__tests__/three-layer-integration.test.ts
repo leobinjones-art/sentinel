@@ -314,18 +314,18 @@ describe('父失联 → 母接管', () => {
     monitor.stop()
   })
 
-  it('接管触发: triggerTakeover 返回接管消息', () => {
+  it('接管触发: triggerTakeover 返回接管消息', async () => {
     const sentinel = new Sentinel()
     sentinel.start()
 
-    const message = sentinel.triggerTakeover('session-1', 'parent_unresponsive')
-    expect(message).toBeDefined()
-    expect(message.length).toBeGreaterThan(5)
+    const result = await sentinel.triggerTakeover('session-1', 'parent_unresponsive')
+    expect(result).toBeDefined()
+    expect(result.message.length).toBeGreaterThan(5)
 
     sentinel.stop()
   })
 
-  it('信号发送: 接管后 SignalReceiver 收到 TakeoverSignal', () => {
+  it('信号发送: 接管后 SignalReceiver 收到 TakeoverSignal', async () => {
     const sentinel = new Sentinel()
     sentinel.start()
 
@@ -336,7 +336,7 @@ describe('父失联 → 母接管', () => {
       onResume: () => {},
     })
 
-    sentinel.triggerTakeover('session-1', 'parent_unresponsive')
+    await sentinel.triggerTakeover('session-1', 'parent_unresponsive')
 
     expect(receivedSignals.length).toBe(1)
     expect(receivedSignals[0].type).toBe('takeover')
@@ -640,7 +640,8 @@ describe('子Agent 安全约束（Sentinel 层视角）', () => {
       onResume: () => {},
     })
 
-    s.triggerTakeover('sub-session-1', 'timeout')
+    s.triggerTakeover('sub-session-1', 'timeout').catch(() => {})
+    await new Promise(r => setTimeout(r, 10))
     expect(takeoverSignals.length).toBe(1)
 
     receiver.stop()
@@ -708,8 +709,8 @@ describe('三层联动：完整异常流程', () => {
       onResume: (signal) => resumeSignals.push(signal),
     })
 
-    const message = sentinel.triggerTakeover('session-1', 'parent_unresponsive')
-    expect(message).toBeDefined()
+    const result = await sentinel.triggerTakeover('session-1', 'parent_unresponsive')
+    expect(result).toBeDefined()
     expect(takeoverSignals.length).toBe(1)
     expect(takeoverSignals[0].reason).toBe('parent_unresponsive')
 
@@ -746,7 +747,7 @@ describe('三层联动：完整异常流程', () => {
       onResume: () => {},
     })
 
-    sentinel.triggerTakeover('session-1', 'timeout')
+    await sentinel.triggerTakeover('session-1', 'timeout')
     expect(takeoverSignals.length).toBe(1)
     expect(takeoverSignals[0].reason).toBe('timeout')
 
@@ -755,7 +756,7 @@ describe('三层联动：完整异常流程', () => {
     sentinel.stop()
   })
 
-  it('场景3: 安全拦截 → 母接管', () => {
+  it('场景3: 安全拦截 → 母接管', async () => {
     const sentinel = new Sentinel()
     sentinel.start()
 
@@ -770,7 +771,7 @@ describe('三层联动：完整异常流程', () => {
       onResume: () => {},
     })
 
-    sentinel.triggerTakeover('session-1', 'input_blocked')
+    await sentinel.triggerTakeover('session-1', 'input_blocked')
     expect(takeoverSignals.length).toBe(1)
     expect(takeoverSignals[0].reason).toBe('input_blocked')
 
@@ -1445,15 +1446,15 @@ describe('边界条件', () => {
     sentinel.stop()
   })
 
-  it('所有接管原因都有消息', () => {
+  it('所有接管原因都有消息', async () => {
     const sentinel = new Sentinel()
     sentinel.start()
 
     const reasons = ['timeout', 'parent_unresponsive', 'input_blocked', 'output_blocked', 'rate_limit'] as const
     for (const reason of reasons) {
-      const msg = sentinel.triggerTakeover(`s-${reason}`, reason)
-      expect(msg).toBeDefined()
-      expect(msg.length).toBeGreaterThan(0)
+      const result = await sentinel.triggerTakeover(`s-${reason}`, reason)
+      expect(result).toBeDefined()
+      expect(result.message.length).toBeGreaterThan(0)
     }
 
     sentinel.stop()

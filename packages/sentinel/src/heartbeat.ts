@@ -381,6 +381,25 @@ export class SentinelSelfHeartbeat {
   }
 
   /**
+   * 获取进程内存使用
+   */
+  getMemoryUsage(): { rss: number; heapUsed: number; heapTotal: number } {
+    const mem = process.memoryUsage()
+    return {
+      rss: mem.rss,
+      heapUsed: mem.heapUsed,
+      heapTotal: mem.heapTotal,
+    }
+  }
+
+  /**
+   * 获取进程运行时间（毫秒）
+   */
+  getUptime(): number {
+    return process.uptime() * 1000
+  }
+
+  /**
    * 外部检查接口（供 systemd/PM2 等守护进程调用）
    */
   externalCheck(): 'alive' | 'dead' {

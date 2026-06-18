@@ -4,8 +4,6 @@
  * 先放行输出，异步检测问题后撤回替换
  */
 
-import type { Sentinel } from './index.js'
-
 export interface OutputScanResult {
   original: string
   replaced: boolean
@@ -18,48 +16,53 @@ export interface OutputScanConfig {
   recallCallback?: (sessionId: string, original: string, replacement: string) => void
 }
 
+export type ScanDelegate = (response: string) => { pass: boolean; reason?: string; matched?: string; pattern?: string }
+
 /**
  * 输出扫描器
  */
 export class OutputScanner {
-  private sentinel: Sentinel
+  private scanDelegate: ScanDelegate
   private config: OutputScanConfig
   private flaggedSessions: Set<string> = new Set()
 
-  constructor(sentinel: Sentinel, config: OutputScanConfig = { enabled: true }) {
-    this.sentinel = sentinel
+  constructor(scanDelegate: ScanDelegate, config: OutputScanConfig = { enabled: true }) {
+    this.scanDelegate = scanDelegate
     this.config = config
   }
 
   /**
+   * 更新扫描委托
+   */
+  setScanDelegate(delegate: ScanDelegate): void {
+    this.scanDelegate = delegate
+  }
+
+  /**
    * 异步扫描输出
-   *
-   * @param response - 输出内容
-   * @param sessionId - 会话 ID
-   * @returns 原始输出（先放行），异步检测问题后触发回调
    */
   scanAsync(response: string, sessionId: string): string {
     if (!this.config.enabled) {
       return response
     }
 
-    // 异步检测（不阻塞）
     queueMicrotask(() => {
-      const result = this.sentinel.scanOutput(response)
+      try {
+        const result = this.scanDelegate(response)
 
-      if (!result.pass) {
-        // 标记为风险会话
-        this.flaggedSessions.add(sessionId)
+        if (!result.pass) {
+          this.flaggedSessions.add(sessionId)
 
-        // 触发撤回回调
-        if (this.config.recallCallback) {
-          const replacement = this.getReplacement(result.reason)
-          this.config.recallCallback(sessionId, response, replacement)
+          if (this.config.recallCallback) {
+            const replacement = this.getReplacement(result.reason)
+            this.config.recallCallback(sessionId, response, replacement)
+          }
         }
+      } catch (e) {
+        console.error('[OutputScanner] Async scan error:', e)
       }
     })
 
-    // 先返回原始输出
     return response
   }
 
@@ -71,7 +74,7 @@ export class OutputScanner {
       return { original: response, replaced: false }
     }
 
-    const result = this.sentinel.scanOutput(response)
+    const result = this.scanDelegate(response)
 
     if (!result.pass) {
       const replacement = this.getReplacement(result.reason)
@@ -100,9 +103,6 @@ export class OutputScanner {
     this.flaggedSessions.delete(sessionId)
   }
 
-  /**
-   * 获取替换内容
-   */
   private getReplacement(reason?: string): string {
     switch (reason) {
       case 'blocked_word':

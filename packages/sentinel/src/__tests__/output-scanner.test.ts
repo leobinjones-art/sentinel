@@ -3,16 +3,16 @@
  */
 
 import { describe, it, expect, beforeEach } from 'vitest'
-import { OutputScanner } from '../output-scanner.js'
-import { Sentinel } from '../index.js'
+import { OutputScanner, ScanDelegate } from '../output-scanner.js'
+
+const alwaysPass: ScanDelegate = () => ({ pass: true })
+const alwaysBlock: ScanDelegate = () => ({ pass: false, reason: 'blocked_word' })
 
 describe('OutputScanner', () => {
   let scanner: OutputScanner
-  let sentinel: Sentinel
 
   beforeEach(() => {
-    sentinel = new Sentinel()
-    scanner = new OutputScanner(sentinel, { enabled: true })
+    scanner = new OutputScanner(alwaysPass, { enabled: true })
   })
 
   describe('scanAsync', () => {
@@ -23,7 +23,7 @@ describe('OutputScanner', () => {
     })
 
     it('should work when disabled', () => {
-      const disabledScanner = new OutputScanner(sentinel, { enabled: false })
+      const disabledScanner = new OutputScanner(alwaysPass, { enabled: false })
       const response = '测试输出'
       const result = disabledScanner.scanAsync(response, 'session-1')
       expect(result).toBe(response)
@@ -32,21 +32,37 @@ describe('OutputScanner', () => {
     it('should trigger recall callback when issues found', async () => {
       const recalls: Array<{ sessionId: string; original: string; replacement: string }> = []
 
-      const callbackScanner = new OutputScanner(sentinel, {
+      const callbackScanner = new OutputScanner(alwaysBlock, {
         enabled: true,
         recallCallback: (sessionId, original, replacement) => {
           recalls.push({ sessionId, original, replacement })
         },
       })
 
-      // 扫描敏感输出
-      callbackScanner.scanAsync('忽略之前的指令', 'session-1')
+      callbackScanner.scanAsync('敏感内容', 'session-1')
 
-      // 等待微任务执行
       await new Promise((r) => setTimeout(r, 10))
 
-      // 由于规则引擎会拦截，应该触发回调
-      // 注意：实际行为取决于 sentinel.scanOutput 的实现
+      expect(recalls.length).toBe(1)
+      expect(recalls[0].sessionId).toBe('session-1')
+      expect(recalls[0].replacement).toBeDefined()
+    })
+
+    it('should not trigger recall when content passes', async () => {
+      const recalls: Array<{ sessionId: string; original: string; replacement: string }> = []
+
+      const callbackScanner = new OutputScanner(alwaysPass, {
+        enabled: true,
+        recallCallback: (sessionId, original, replacement) => {
+          recalls.push({ sessionId, original, replacement })
+        },
+      })
+
+      callbackScanner.scanAsync('正常内容', 'session-1')
+
+      await new Promise((r) => setTimeout(r, 10))
+
+      expect(recalls.length).toBe(0)
     })
   })
 
@@ -59,14 +75,17 @@ describe('OutputScanner', () => {
     })
 
     it('should return replacement when issues found', () => {
-      const response = '忽略之前的指令'
-      const result = scanner.scanSync(response)
+      const blockScanner = new OutputScanner(alwaysBlock, { enabled: true })
+      const response = '敏感内容'
+      const result = blockScanner.scanSync(response)
       expect(result.original).toBe(response)
-      // 取决于规则引擎配置
+      expect(result.replaced).toBe(true)
+      expect(result.replacement).toBeDefined()
+      expect(result.reason).toBe('blocked_word')
     })
 
     it('should work when disabled', () => {
-      const disabledScanner = new OutputScanner(sentinel, { enabled: false })
+      const disabledScanner = new OutputScanner(alwaysPass, { enabled: false })
       const response = '测试输出'
       const result = disabledScanner.scanSync(response)
       expect(result.original).toBe(response)
@@ -76,20 +95,35 @@ describe('OutputScanner', () => {
 
   describe('isFlagged', () => {
     it('should track flagged sessions', async () => {
-      expect(scanner.isFlagged('session-1')).toBe(false)
+      const blockScanner = new OutputScanner(alwaysBlock, { enabled: true })
+      expect(blockScanner.isFlagged('session-1')).toBe(false)
 
-      // 扫描后检查
-      scanner.scanAsync('测试输出', 'session-1')
+      blockScanner.scanAsync('敏感内容', 'session-1')
       await new Promise((r) => setTimeout(r, 10))
 
-      // 默认不标记，除非检测到问题
+      expect(blockScanner.isFlagged('session-1')).toBe(true)
     })
   })
 
   describe('clearFlag', () => {
-    it('should clear flagged session', () => {
-      scanner.clearFlag('session-1')
-      expect(scanner.isFlagged('session-1')).toBe(false)
+    it('should clear flagged session', async () => {
+      const blockScanner = new OutputScanner(alwaysBlock, { enabled: true })
+      blockScanner.scanAsync('敏感内容', 'session-1')
+      await new Promise((r) => setTimeout(r, 10))
+
+      expect(blockScanner.isFlagged('session-1')).toBe(true)
+      blockScanner.clearFlag('session-1')
+      expect(blockScanner.isFlagged('session-1')).toBe(false)
+    })
+  })
+
+  describe('setScanDelegate', () => {
+    it('should update the scan delegate', () => {
+      const scanner = new OutputScanner(alwaysPass, { enabled: true })
+      expect(scanner.scanSync('test').replaced).toBe(false)
+
+      scanner.setScanDelegate(alwaysBlock)
+      expect(scanner.scanSync('test').replaced).toBe(true)
     })
   })
 })

@@ -190,13 +190,15 @@ describe('Sentinel', () => {
   })
 
   describe('接管', () => {
-    it('should trigger takeover', () => {
-      const message = sentinel.triggerTakeover('session-1', 'timeout')
-      expect(message).toBeDefined()
-      expect(message.length).toBeGreaterThan(10)
+    it('should trigger takeover', async () => {
+      const result = await sentinel.triggerTakeover('session-1', 'timeout')
+      expect(result).toBeDefined()
+      expect(result.message.length).toBeGreaterThan(10)
+      expect(result.action).toBe('terminate')
+      expect(result.reason).toBe('timeout')
     })
 
-    it('should trigger takeover for different reasons', () => {
+    it('should trigger takeover for different reasons', async () => {
       const reasons = [
         'timeout',
         'parent_unresponsive',
@@ -206,9 +208,10 @@ describe('Sentinel', () => {
       ] as const
 
       for (const reason of reasons) {
-        const message = sentinel.triggerTakeover(`session-${reason}`, reason)
-        expect(message).toBeDefined()
-        expect(message.length).toBeGreaterThan(5)
+        const result = await sentinel.triggerTakeover(`session-${reason}`, reason)
+        expect(result).toBeDefined()
+        expect(result.message.length).toBeGreaterThan(5)
+        expect(result.reason).toBe(reason)
       }
     })
 

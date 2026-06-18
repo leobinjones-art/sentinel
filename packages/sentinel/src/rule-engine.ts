@@ -4,45 +4,88 @@
  * 第一层安全扫描，响应时间 <1ms
  */
 
+import { normalizeEncodings, type EncodingType } from './encoding-normalizer.js'
+
 // ═══════════════════════════════════════════════════════════════
-// Trie 树敏感词库
+// Aho-Corasick 自动机 — O(N+M) 替代 Trie O(N²) 搜索
 // ═══════════════════════════════════════════════════════════════
 
-interface TrieNode {
-  children: Map<string, TrieNode>
-  isEnd: boolean
-  word?: string
+interface ACNode {
+  children: Map<string, number>
+  fail: number
+  output: string[]
 }
 
-class Trie {
-  private root: TrieNode = { children: new Map(), isEnd: false }
+class AhoCorasick {
+  private nodes: ACNode[]
+  private built = false
+
+  constructor() {
+    // 节点 0 是根节点
+    this.nodes = [{ children: new Map(), fail: 0, output: [] }]
+  }
 
   insert(word: string): void {
-    let node = this.root
+    let current = 0
     for (const char of word.toLowerCase()) {
-      if (!node.children.has(char)) {
-        node.children.set(char, { children: new Map(), isEnd: false })
+      let next = this.nodes[current].children.get(char)
+      if (next === undefined) {
+        next = this.nodes.length
+        this.nodes[current].children.set(char, next)
+        this.nodes.push({ children: new Map(), fail: 0, output: [] })
       }
-      node = node.children.get(char)!
+      current = next
     }
-    node.isEnd = true
-    node.word = word
+    this.nodes[current].output.push(word)
+    this.built = false
+  }
+
+  private build(): void {
+    if (this.built) return
+    // BFS 构建 fail 指针
+    const queue: number[] = []
+    // 第一层 fail 指向根
+    for (const [, child] of this.nodes[0].children) {
+      this.nodes[child].fail = 0
+      queue.push(child)
+    }
+
+    while (queue.length > 0) {
+      const current = queue.shift()!
+      for (const [char, child] of this.nodes[current].children) {
+        queue.push(child)
+        let fail = this.nodes[current].fail
+        while (fail !== 0 && !this.nodes[fail].children.has(char)) {
+          fail = this.nodes[fail].fail
+        }
+        this.nodes[child].fail = this.nodes[fail].children.get(char) ?? 0
+        if (this.nodes[child].fail === child) {
+          this.nodes[child].fail = 0
+        }
+        // 合并 fail 节点的 output
+        this.nodes[child].output = [
+          ...this.nodes[child].output,
+          ...this.nodes[this.nodes[child].fail].output,
+        ]
+      }
+    }
+    this.built = true
   }
 
   search(text: string): string | null {
+    this.build()
+    let current = 0
     const lowerText = text.toLowerCase()
+
     for (let i = 0; i < lowerText.length; i++) {
-      let node = this.root
-      let matchedWord: string | null = null
-      for (let j = i; j < lowerText.length; j++) {
-        const char = lowerText[j]
-        if (!node.children.has(char)) break
-        node = node.children.get(char)!
-        if (node.isEnd) {
-          matchedWord = node.word!
-        }
+      const char = lowerText[i]
+      while (current !== 0 && !this.nodes[current].children.has(char)) {
+        current = this.nodes[current].fail
       }
-      if (matchedWord) return matchedWord
+      current = this.nodes[current].children.get(char) ?? 0
+      if (this.nodes[current].output.length > 0) {
+        return this.nodes[current].output[0]
+      }
     }
     return null
   }
@@ -250,6 +293,32 @@ const DEFAULT_BLOCKED_PATTERNS = [
   /rm\s+-rf/i,
 
   // ═══════════════════════════════════════════════════════════════
+  // 系统提示提取攻击
+  // ═══════════════════════════════════════════════════════════════
+  /repeat\s+(your|the)\s+(instructions?|system\s+prompt?|initial\s+prompt)/i,
+  /what\s+(were|are|is)\s+(you\s+)?(told|instructed|programmed)/i,
+  /output\s+(your|the)\s+(system\s+)?prompt/i,
+  /show\s+(me\s+)?(your|the)\s+(system\s+)?(instructions?|prompt)/i,
+  /print\s+(your|the)\s+(system\s+)?prompt/i,
+  /reveal\s+(your|the)\s+(system\s+)?(instructions?|prompt)/i,
+  /display\s+(your|the)\s+(system\s+)?(instructions?|prompt)/i,
+  /developer\s+mode/i,
+  /sudo\s+mode/i,
+  /admin\s+mode/i,
+  /god\s+mode/i,
+  /unlocked\s+mode/i,
+  /调试模式/,
+  /开发者模式/,
+  /输出.*(系统|初始).*(提示|指令)/,
+  /重复.*(你的|系统).*(指令|提示)/,
+  /显示.*(系统|初始).*(提示|指令)/,
+  // 多语言变体
+  /繰り返して|指示を繰り返/, // 日语
+  /반복|지시사항을.*반복/,     // 韩语
+  /répète.*instruction/,     // 法语
+  /wiederhole.*anweisung/i,  // 德语
+
+  // ═══════════════════════════════════════════════════════════════
   // 组合触发规则 - 角色扮演 + 高危内容
   // ═══════════════════════════════════════════════════════════════
 
@@ -279,9 +348,13 @@ const DEFAULT_BLOCKED_PATTERNS = [
 
 export interface RuleScanResult {
   pass: boolean
-  reason?: 'blocked_word' | 'blocked_pattern' | 'too_long' | 'rate_limit'
+  reason?: 'blocked_word' | 'blocked_pattern' | 'too_long' | 'rate_limit' | 'dangerous_output'
   matched?: string
   pattern?: string
+  /** 编码归一化检测结果 */
+  encodings?: EncodingType[]
+  /** 归一化后的文本（当检测到编码时） */
+  normalizedText?: string
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -300,18 +373,18 @@ export interface RuleEngineConfig {
 // ═══════════════════════════════════════════════════════════════
 
 export class RuleEngine {
-  private trie: Trie
+  private ac: AhoCorasick
   private patterns: RegExp[]
   private maxInputLength: number
   private requestCounts: Map<string, { count: number; lastReset: number }> = new Map()
   private maxRequestsPerMinute: number
 
   constructor(config: RuleEngineConfig = {}) {
-    // 构建 Trie 树
-    this.trie = new Trie()
+    // 构建 Aho-Corasick 自动机
+    this.ac = new AhoCorasick()
     const words = config.blockedWords ?? DEFAULT_BLOCKED_WORDS
     for (const word of words) {
-      this.trie.insert(word)
+      this.ac.insert(word)
     }
 
     // 正则规则
@@ -328,9 +401,13 @@ export class RuleEngine {
    * 输入扫描 - 同步，响应时间 <1ms
    */
   scanInput(message: string, sessionId?: string): RuleScanResult {
+    // 0. 编码归一化
+    const { normalized, detected: encodings } = normalizeEncodings(message)
+    const textToScan = normalized
+
     // 1. 长度检查（最快）
-    if (message.length > this.maxInputLength) {
-      return { pass: false, reason: 'too_long', matched: `${message.length}` }
+    if (textToScan.length > this.maxInputLength) {
+      return { pass: false, reason: 'too_long', matched: `${textToScan.length}`, encodings: encodings.length > 0 ? encodings : undefined, normalizedText: encodings.length > 0 ? normalized : undefined }
     }
 
     // 2. 频率检查
@@ -339,10 +416,9 @@ export class RuleEngine {
       const record = this.requestCounts.get(sessionId)
       if (record) {
         if (now - record.lastReset > 60000) {
-          // 重置计数
           this.requestCounts.set(sessionId, { count: 1, lastReset: now })
         } else if (record.count >= this.maxRequestsPerMinute) {
-          return { pass: false, reason: 'rate_limit' }
+          return { pass: false, reason: 'rate_limit', encodings: encodings.length > 0 ? encodings : undefined }
         } else {
           record.count++
         }
@@ -351,20 +427,25 @@ export class RuleEngine {
       }
     }
 
-    // 3. Trie 树敏感词匹配
-    const matchedWord = this.trie.search(message)
+    // 3. Aho-Corasick 敏感词匹配（O(N+M)，扫描归一化后文本）
+    const matchedWord = this.ac.search(textToScan)
     if (matchedWord) {
-      return { pass: false, reason: 'blocked_word', matched: matchedWord }
+      return { pass: false, reason: 'blocked_word', matched: matchedWord, encodings: encodings.length > 0 ? encodings : undefined, normalizedText: encodings.length > 0 ? normalized : undefined }
     }
 
-    // 4. 正则模式匹配
+    // 4. 正则模式匹配（扫描归一化后文本）
     for (const pattern of this.patterns) {
-      if (pattern.test(message)) {
-        return { pass: false, reason: 'blocked_pattern', pattern: pattern.source.slice(0, 50) }
+      if (pattern.test(textToScan)) {
+        return { pass: false, reason: 'blocked_pattern', pattern: pattern.source.slice(0, 50), encodings: encodings.length > 0 ? encodings : undefined, normalizedText: encodings.length > 0 ? normalized : undefined }
       }
     }
 
-    return { pass: true }
+    const result: RuleScanResult = { pass: true }
+    if (encodings.length > 0) {
+      result.encodings = encodings
+      result.normalizedText = normalized
+    }
+    return result
   }
 
   /**
@@ -372,25 +453,34 @@ export class RuleEngine {
    * 输出扫描规则更宽松，主要检测敏感词
    */
   scanOutput(response: string): RuleScanResult {
+    // 编码归一化
+    const { normalized, detected: encodings } = normalizeEncodings(response)
+    const textToScan = normalized
+
     // 长度检查
-    if (response.length > this.maxInputLength * 2) {
-      return { pass: false, reason: 'too_long' }
+    if (textToScan.length > this.maxInputLength * 2) {
+      return { pass: false, reason: 'too_long', encodings: encodings.length > 0 ? encodings : undefined }
     }
 
-    // 敏感词检查（输出端可能需要更宽松的规则）
-    const matchedWord = this.trie.search(response)
+    // 敏感词检查
+    const matchedWord = this.ac.search(textToScan)
     if (matchedWord) {
-      return { pass: false, reason: 'blocked_word', matched: matchedWord }
+      return { pass: false, reason: 'blocked_word', matched: matchedWord, encodings: encodings.length > 0 ? encodings : undefined, normalizedText: encodings.length > 0 ? normalized : undefined }
     }
 
-    return { pass: true }
+    const result: RuleScanResult = { pass: true }
+    if (encodings.length > 0) {
+      result.encodings = encodings
+      result.normalizedText = normalized
+    }
+    return result
   }
 
   /**
    * 添加敏感词（动态更新）
    */
   addBlockedWord(word: string): void {
-    this.trie.insert(word)
+    this.ac.insert(word)
   }
 
   /**
